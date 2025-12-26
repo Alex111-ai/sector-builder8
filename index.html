@@ -1,0 +1,973 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Сектори покриття — iOS Safari FIX</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:'Poppins',sans-serif; background:#f0f2f5; color:#333; }
+
+    /* MAP */
+    #map { position:fixed; inset:0; z-index:0; }
+
+    /* UI overlay */
+    #ui { position:fixed; inset:0; z-index:9999; pointer-events:auto; }
+
+    h3 { font-size:20px; margin:0 0 12px; font-weight:600; color:#007bff; text-align:center; }
+    label { display:block; margin-top:10px; font-size:13px; font-weight:500; }
+    input[type="text"], input[type="number"], input[type="color"]{
+      width:100%; padding:10px; border:1px solid #ddd; border-radius:12px;
+      background:#f9f9f9; font-size:14px; margin-top:6px;
+    }
+    input:focus { outline:none; border-color:#007bff; background:#fff; }
+
+    button{
+      width:100%; padding:12px; margin-top:10px; border:none; border-radius:12px;
+      background:linear-gradient(135deg,#007bff,#0056b3); color:#fff;
+      font-size:14px; font-weight:600; cursor:pointer;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+      user-select: none;
+    }
+    button:hover { background:linear-gradient(135deg,#0056b3,#003f80); }
+    button:disabled { opacity:.6; cursor:not-allowed; }
+
+    .row { display:flex; gap:8px; }
+    .row > * { flex:1; }
+
+    .sector-entry{
+      margin-bottom:10px; padding:10px; border:1px solid #ddd;
+      border-radius:10px; background:#f9f9f9;
+    }
+
+    .mini { font-size:12px; color:#666; margin-top:6px; line-height:1.35; }
+    .pill { display:inline-block; padding:3px 8px; border-radius:999px; background:#eef5ff; color:#0b5ed7; font-size:12px; margin:2px 6px 2px 0; }
+    .danger { background:#ffe8e8; color:#b02a37; }
+    .ok { background:#e8ffee; color:#146c43; }
+    .warn { background:#fff3cd; color:#856404; }
+    .btnRow { display:flex; gap:8px; margin-top:8px; }
+    .btnRow button { margin-top:0; }
+
+    /* Desktop panels */
+    .panel{
+      position:absolute; top:20px;
+      background:#fff; padding:18px; border-radius:20px;
+      box-shadow:0 20px 40px rgba(0,0,0,0.1);
+      max-height:90vh; overflow:auto; width:330px;
+    }
+    #controls { left:20px; }
+    #analytics { right:370px; }
+    #sectorList { right:20px; }
+
+    /* Mobile */
+    .fab{
+      position:absolute; left:14px; top:14px;
+      width:52px; height:52px;
+      border-radius:16px;
+      display:none;
+      align-items:center; justify-content:center;
+      font-size:22px; font-weight:800;
+      box-shadow:0 14px 28px rgba(0,0,0,.18);
+      margin-top:0;
+      touch-action: manipulation;
+      z-index: 12000;
+      pointer-events: auto;
+    }
+
+    .backdrop{
+      position:absolute; inset:0;
+      background:rgba(0,0,0,.45);
+      opacity:0;
+      pointer-events:none;
+      transition:opacity .18s ease;
+      z-index: 11000;
+    }
+    .backdrop.open{ opacity:1; pointer-events:auto; }
+
+    .sheet{
+      position:absolute; left:0; right:0; bottom:0;
+      background:#fff;
+      border-top-left-radius:22px; border-top-right-radius:22px;
+      box-shadow:0 -20px 40px rgba(0,0,0,.18);
+      transform: translate3d(0, 105%, 0);
+      -webkit-transform: translate3d(0, 105%, 0);
+      will-change: transform;
+      transition: transform .22s ease;
+      max-height:min(84vh,760px);
+      display:flex;
+      flex-direction:column;
+      padding-bottom: env(safe-area-inset-bottom);
+      z-index: 11500;
+      touch-action: pan-y;
+      pointer-events: auto;
+    }
+    .sheet.open{
+      transform: translate3d(0, 0, 0);
+      -webkit-transform: translate3d(0, 0, 0);
+    }
+
+    .handle{
+      width:44px; height:5px;
+      background:#d9d9d9;
+      border-radius:999px;
+      margin:10px auto 8px;
+    }
+    .tabs { display:flex; gap:8px; padding:0 14px 12px; }
+    .tab{
+      flex:1;
+      border:1px solid #e6e6e6;
+      background:#f7f7f7;
+      border-radius:14px;
+      padding:10px 12px;
+      font-size:13px;
+      font-weight:600;
+      cursor:pointer;
+      color:#333;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+      margin-top:0;
+      user-select: none;
+    }
+    .tab.active { border-color:#007bff; background:#eef5ff; color:#0b5ed7; }
+    .pane{ padding:0 14px 14px; overflow:auto; }
+    .pane.hidden{ display:none; }
+
+    /* ✅ IMPORTANT: on mobile hide desktop layout panels, but show them inside sheet */
+    @media (max-width: 980px){
+      .panel{ display:none; }
+      .sheet .panel{ display:block !important; }
+      .fab{ display:flex; }
+
+      /* ✅ KEY FIX: when sheet CLOSED, allow dragging the map (overlay doesn't intercept gestures) */
+      #ui.ui-pass { pointer-events:none; }
+      #ui.ui-pass .fab { pointer-events:auto; } /* keep menu button clickable */
+      #ui.ui-pass .sheet,
+      #ui.ui-pass .backdrop { pointer-events:none; } /* closed anyway */
+    }
+
+    /* Edit modal */
+    #editModal{
+      display:none; position:fixed; inset:0;
+      background:rgba(0,0,0,.5);
+      justify-content:center; align-items:center;
+      z-index: 20000;
+      padding:18px;
+    }
+    .modal-content{
+      background:#fff; padding:18px; border-radius:16px;
+      width:min(380px,100%);
+    }
+    .modal-content h4{ margin:0 0 10px; text-align:center; }
+  </style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="ui">
+  <!-- Desktop panels -->
+  <div id="controls" class="panel">
+    <h3>Додати сектор</h3>
+
+    <label>Адреса</label>
+    <input type="text" id="address" placeholder="Київ, Хрещатик 1">
+
+    <div class="row">
+      <div>
+        <label>Азимут</label>
+        <input type="number" id="azimuth" value="0">
+      </div>
+      <div>
+        <label>Кут</label>
+        <input type="number" id="angle" value="120">
+      </div>
+    </div>
+
+    <label>Радіус (м)</label>
+    <input type="number" id="radius" value="700">
+
+    <label>Колір</label>
+    <input type="color" id="color" value="#007bff">
+
+    <div class="row">
+      <div>
+        <label>LAC</label>
+        <input type="text" id="lac" placeholder="12345">
+      </div>
+      <div>
+        <label>SID</label>
+        <input type="text" id="sid" placeholder="678">
+      </div>
+    </div>
+
+    <label>Сектор №</label>
+    <input type="text" id="sectorNum" placeholder="1">
+
+    <button id="btnAdd" type="button">Додати сектор</button>
+    <button id="btnClear" type="button">Очистити</button>
+
+    <div class="btnRow">
+      <button id="btnExportCSV" type="button">Експорт CSV</button>
+      <button id="btnExportGeoJSON" type="button">GeoJSON</button>
+    </div>
+
+    <button id="btnLoad" type="button">Завантажити</button>
+
+    <div class="mini">
+      <span class="pill">Геокодер:</span>
+      <span id="geoStatusText" class="pill ok">готово</span>
+    </div>
+  </div>
+
+  <div id="analytics" class="panel">
+    <h3>Аналітика</h3>
+
+    <label>Фільтр (LAC / SID / № / адреса)</label>
+    <input type="text" id="filter" placeholder="напр: 12345 або Хрещатик">
+
+    <button id="btnRecalc" type="button">Перерахувати</button>
+
+    <label style="margin-top:14px;">Перевірити адресу (чи в секторі)</label>
+    <input type="text" id="checkAddress" placeholder="введи адресу для перевірки">
+    <button id="btnCheckAddress" type="button">Перевірити адресу</button>
+    <div id="checkResult" class="mini"></div>
+
+    <div id="stats" class="mini" style="margin-top:12px;"></div>
+    <div id="conflicts" class="mini"></div>
+  </div>
+
+  <div id="sectorList" class="panel">
+    <h3>Сектори</h3>
+    <div id="list"></div>
+  </div>
+
+  <!-- Mobile UI -->
+  <button class="fab" id="btnOpen" type="button" aria-label="Меню">☰</button>
+  <div class="backdrop" id="backdrop"></div>
+
+  <div class="sheet" id="sheet" aria-hidden="true">
+    <div class="handle"></div>
+    <div class="tabs">
+      <button class="tab active" data-tab="add" type="button">Додати</button>
+      <button class="tab" data-tab="check" type="button">Перевірка</button>
+      <button class="tab" data-tab="list" type="button">Сектори</button>
+    </div>
+
+    <div class="pane" id="pane-add"></div>
+    <div class="pane hidden" id="pane-check"></div>
+    <div class="pane hidden" id="pane-list"></div>
+  </div>
+</div>
+
+<!-- Edit modal -->
+<div id="editModal">
+  <div class="modal-content">
+    <h4>Редагувати сектор</h4>
+    <label>Азимут</label><input type="number" id="editAzimuth">
+    <label>Кут</label><input type="number" id="editAngle">
+    <label>Радіус (м)</label><input type="number" id="editRadius">
+    <label>Колір</label><input type="color" id="editColor">
+    <button id="btnApplyEdit" type="button">Застосувати</button>
+  </div>
+</div>
+
+<script>
+  // Leaflet popup behavior
+  L.Popup.prototype.options.autoClose = false;
+  L.Popup.prototype.options.closeOnClick = false;
+
+  const map = L.map('map', { zoomControl: true }).setView([50.4501, 30.5234], 13);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+  // iOS Safari: allow gestures on map container
+  map.getContainer().style.touchAction = 'pan-x pan-y';
+
+  const $ = (id) => document.getElementById(id);
+
+  const towerIcon = L.icon({
+    iconUrl: 'https://cdn-icons-png.flaticon.com/512/2845/2845975.png',
+    iconSize: [32, 32],
+    iconAnchor: [16, 32],
+    popupAnchor: [0, -32]
+  });
+
+  // ===== STATE =====
+  const sectors = [];
+  let editIndex = -1;
+  let checkMarker = null;
+
+  // ===== Disable/Enable map interactions =====
+  function disableMap() {
+    map.dragging.disable();
+    map.touchZoom.disable();
+    map.doubleClickZoom.disable();
+    map.scrollWheelZoom.disable();
+    map.boxZoom.disable();
+    map.keyboard.disable();
+    if (map.tap) map.tap.disable();
+  }
+  function enableMap() {
+    map.dragging.enable();
+    map.touchZoom.enable();
+    map.doubleClickZoom.enable();
+    map.scrollWheelZoom.enable();
+    map.boxZoom.enable();
+    map.keyboard.enable();
+    if (map.tap) map.tap.enable();
+  }
+
+  // ===== GEO / MATH =====
+  function destinationPoint(lat, lon, distance, bearing) {
+    const R = 6371000, d = distance / R, t = bearing * Math.PI / 180;
+    const p1 = lat * Math.PI / 180, l1 = lon * Math.PI / 180;
+    const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(t));
+    const l2 = l1 + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+    return [(p2 * 180 / Math.PI), (l2 * 180 / Math.PI)];
+  }
+
+  function createSectorPoints(lat, lon, radius, direction, angle, steps = 80) {
+    const pts = [];
+    const start = direction - angle / 2;
+    const end = direction + angle / 2;
+    pts.push([lat, lon]);
+    for (let i = 0; i <= steps; i++) {
+      const b = start + (end - start) * i / steps;
+      pts.push(destinationPoint(lat, lon, radius, b));
+    }
+    pts.push([lat, lon]);
+    return pts;
+  }
+
+  function sectorArea(radiusMeters, angleDeg) {
+    const r = Math.max(0, +radiusMeters);
+    const a = Math.max(0, +angleDeg);
+    return (a / 360) * Math.PI * r * r;
+  }
+
+  function haversineMeters(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const toRad = d => d * Math.PI / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat/2)**2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    return R * c;
+  }
+
+  function pointInPolygon(point, vs) {
+    const x = point[1], y = point[0];
+    let inside = false;
+    for (let i = 0, j = vs.length - 1; i < vs.length; j = i++) {
+      const xi = vs[i][1], yi = vs[i][0];
+      const xj = vs[j][1], yj = vs[j][0];
+      if (xi === xj && yi === yj) continue;
+      const intersect = ((yi > y) !== (yj > y)) &&
+        (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-12) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function getPolygonBBox(points) {
+    let minLat =  90, maxLat = -90, minLon =  180, maxLon = -180;
+    for (const [lat, lon] of points) {
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+    }
+    return { minLat, maxLat, minLon, maxLon };
+  }
+
+  function bboxesOverlap(a, b) {
+    return !(a.maxLat < b.minLat || a.minLat > b.maxLat || a.maxLon < b.minLon || a.minLon > b.maxLon);
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replaceAll('&','&amp;')
+      .replaceAll('<','&lt;')
+      .replaceAll('>','&gt;')
+      .replaceAll('"','&quot;')
+      .replaceAll("'","&#039;");
+  }
+
+  function setGeoStatus(text, kind='ok') {
+    const el = $('geoStatusText');
+    if (!el) return;
+    el.className = `pill ${kind === 'ok' ? 'ok' : kind === 'warn' ? 'warn' : 'danger'}`;
+    el.textContent = text;
+  }
+
+  // ===== Geocode cache =====
+  const GEO_CACHE_KEY = "geo_cache_v1";
+  const GEO_CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+
+  function loadGeoCache(){ try { return JSON.parse(localStorage.getItem(GEO_CACHE_KEY) || "{}"); } catch { return {}; } }
+  function saveGeoCache(cache){ try { localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(cache)); } catch {} }
+  function normalizeQuery(q){ return q.trim().toLowerCase().replace(/\s+/g,' '); }
+
+  async function geocodeAddress(query) {
+    const q = normalizeQuery(query);
+    if (!q) throw "Порожній запит";
+
+    const cache = loadGeoCache();
+    const cached = cache[q];
+    const now = Date.now();
+
+    if (cached && cached.lat && cached.lon && (now - (cached.ts || 0) < GEO_CACHE_TTL_MS)) {
+      return { lat:+cached.lat, lon:+cached.lon, displayName: cached.displayName || query, fromCache:true };
+    }
+
+    setGeoStatus('запит...', 'warn');
+    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`;
+
+    const r = await fetch(url, { headers: { 'Accept-Language': 'uk' } });
+    if (!r.ok) throw `Nominatim HTTP ${r.status}`;
+
+    const data = await r.json();
+    if (!data || !data.length) throw "Адресу не знайдено";
+
+    const lat = +data[0].lat, lon = +data[0].lon;
+    const displayName = data[0].display_name || query;
+
+    cache[q] = { lat, lon, displayName, ts: now };
+    saveGeoCache(cache);
+
+    return { lat, lon, displayName, fromCache:false };
+  }
+
+  // ===== Mobile sheet mount =====
+  const MOBILE_BREAKPOINT = 980;
+  const controlsEl = $('controls');
+  const analyticsEl = $('analytics');
+  const sectorListEl = $('sectorList');
+  const paneAdd = $('pane-add');
+  const paneCheck = $('pane-check');
+  const paneList = $('pane-list');
+
+  function isMobileNow(){ return window.innerWidth <= MOBILE_BREAKPOINT; }
+
+  // ✅ allow map drag when sheet is closed (only on mobile)
+  function updateUiPass() {
+    const ui = $('ui');
+    if (!isMobileNow()) {
+      ui.classList.remove('ui-pass'); // desktop: keep panels clickable
+      return;
+    }
+    if (sheet.classList.contains('open')) ui.classList.remove('ui-pass');
+    else ui.classList.add('ui-pass');
+  }
+
+  function mountPanels() {
+    if (isMobileNow()) {
+      paneAdd.appendChild(controlsEl);
+      paneCheck.appendChild(analyticsEl);
+      paneList.appendChild(sectorListEl);
+
+      [controlsEl, analyticsEl, sectorListEl].forEach(el => {
+        el.style.position = 'relative';
+        el.style.top = 'auto';
+        el.style.left = 'auto';
+        el.style.right = 'auto';
+        el.style.width = '100%';
+        el.style.maxHeight = 'none';
+        el.style.boxShadow = 'none';
+        el.style.borderRadius = '16px';
+        el.style.padding = '14px';
+        el.style.display = 'block';
+      });
+    } else {
+      $('ui').appendChild(controlsEl);
+      $('ui').appendChild(analyticsEl);
+      $('ui').appendChild(sectorListEl);
+
+      controlsEl.removeAttribute('style');
+      analyticsEl.removeAttribute('style');
+      sectorListEl.removeAttribute('style');
+    }
+    updateUiPass();
+  }
+
+  function debounce(fn, ms=150){
+    let t=null;
+    return (...args)=>{ clearTimeout(t); t=setTimeout(()=>fn(...args), ms); };
+  }
+
+  // ===== iOS/Safari-friendly tap binder =====
+  function bindTap(el, fn) {
+    if (!el) return;
+    const handler = (e) => {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      fn();
+    };
+    el.addEventListener('pointerup', handler, { passive: false });
+    el.addEventListener('click', handler, { passive: false });
+  }
+
+  // ===== Sheet open/close =====
+  const sheet = $('sheet');
+  const backdrop = $('backdrop');
+  const btnOpen = $('btnOpen');
+
+  function openSheet() {
+    sheet.classList.add('open');
+    backdrop.classList.add('open');
+    sheet.setAttribute('aria-hidden','false');
+    disableMap();
+    updateUiPass();
+  }
+
+  function closeSheet() {
+    sheet.classList.remove('open');
+    backdrop.classList.remove('open');
+    sheet.setAttribute('aria-hidden','true');
+    enableMap();
+    updateUiPass();
+
+    // ✅ iOS sometimes needs a refresh after overlay transitions
+    setTimeout(() => map.invalidateSize(true), 50);
+  }
+
+  bindTap(btnOpen, openSheet);
+  bindTap(backdrop, closeSheet);
+
+  // Tabs
+  document.querySelectorAll('.tab').forEach(tabBtn => {
+    bindTap(tabBtn, () => {
+      document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+      tabBtn.classList.add('active');
+      const tab = tabBtn.dataset.tab;
+      paneAdd.classList.toggle('hidden', tab !== 'add');
+      paneCheck.classList.toggle('hidden', tab !== 'check');
+      paneList.classList.toggle('hidden', tab !== 'list');
+    });
+  });
+
+  // ===== Render =====
+  function sectorMatchesFilter(s, q) {
+    if (!q) return true;
+    const hay = `${s.address} ${s.lac} ${s.sid} ${s.sectorNum}`.toLowerCase();
+    return hay.includes(q.toLowerCase());
+  }
+
+  function highlightSector(index) {
+    sectors.forEach((s, i) => {
+      if (!s.polygon) return;
+      s.polygon.setStyle({ weight: i === index ? 5 : 2, fillOpacity: i === index ? 0.55 : 0.4 });
+    });
+  }
+
+  function resetHighlights() {
+    sectors.forEach((s) => {
+      if (!s.polygon) return;
+      s.polygon.setStyle({ weight: 2, fillOpacity: 0.4 });
+    });
+  }
+
+  function renderList() {
+    const q = $('filter').value.trim();
+    const list = $('list');
+    list.innerHTML = '';
+
+    const filtered = sectors
+      .map((s, idx) => ({...s, _idx: idx}))
+      .filter(s => sectorMatchesFilter(s, q));
+
+    filtered.forEach(s => {
+      const div = document.createElement('div');
+      div.className = 'sector-entry';
+
+      const areaKm2 = sectorArea(s.radius, s.angle) / 1_000_000;
+
+      div.innerHTML = `
+        <div><b>${escapeHtml(s.address)}</b></div>
+        <div class="mini">
+          <span class="pill">№ ${escapeHtml(s.sectorNum || '-')}</span>
+          <span class="pill">LAC ${escapeHtml(s.lac || '-')}</span>
+          <span class="pill">SID ${escapeHtml(s.sid || '-')}</span>
+          <span class="pill">${Math.round(areaKm2*1000)/1000} км²</span>
+        </div>
+      `;
+
+      const btnZoom = document.createElement('button');
+      btnZoom.type = 'button';
+      btnZoom.textContent = '📍 Показати';
+      bindTap(btnZoom, () => { zoomToSector(s._idx); if (isMobileNow()) closeSheet(); });
+
+      const btnEdit = document.createElement('button');
+      btnEdit.type = 'button';
+      btnEdit.textContent = '✏️ Редагувати';
+      bindTap(btnEdit, () => openEdit(s._idx));
+
+      const btnDel = document.createElement('button');
+      btnDel.type = 'button';
+      btnDel.textContent = '🗑️ Видалити';
+      bindTap(btnDel, () => deleteSector(s._idx));
+
+      div.appendChild(btnZoom);
+      div.appendChild(btnEdit);
+      div.appendChild(btnDel);
+      list.appendChild(div);
+    });
+
+    recalcAnalytics();
+  }
+
+  function recalcAnalytics() {
+    const q = $('filter').value.trim();
+
+    const filtered = sectors
+      .map((s, idx) => ({...s, _idx: idx}))
+      .filter(s => sectorMatchesFilter(s, q))
+      .map(s => {
+        const pts = s._points || createSectorPoints(s.lat, s.lon, s.radius, s.azimuth, s.angle);
+        return { ...s, _points: pts, _bbox: getPolygonBBox(pts) };
+      });
+
+    const total = filtered.length;
+    const totalAreaKm2 = filtered.reduce((sum, s) => sum + sectorArea(s.radius, s.angle), 0) / 1_000_000;
+
+    const groups = new Map();
+    for (const s of filtered) {
+      const key = `${s.lac || '-'} / ${s.sid || '-'}`;
+      groups.set(key, (groups.get(key) || 0) + 1);
+    }
+
+    const conflicts = new Map();
+    for (const s of filtered) conflicts.set(s._idx, 0);
+
+    for (let i = 0; i < filtered.length; i++) {
+      for (let j = i + 1; j < filtered.length; j++) {
+        const A = filtered[i], B = filtered[j];
+        if (!bboxesOverlap(A._bbox, B._bbox)) continue;
+        conflicts.set(A._idx, conflicts.get(A._idx) + 1);
+        conflicts.set(B._idx, conflicts.get(B._idx) + 1);
+      }
+    }
+
+    const topConf = [...conflicts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,5);
+
+    $('stats').innerHTML = `
+      <div><span class="pill ok">Секторів: ${total}</span></div>
+      <div><span class="pill">Сумарна площа: ${Math.round(totalAreaKm2*100)/100} км²</span></div>
+      <div style="margin-top:8px;"><b>Групи LAC/SID</b></div>
+      <div>${[...groups.entries()]
+        .sort((a,b)=>b[1]-a[1])
+        .slice(0,8)
+        .map(([k,v])=>`<span class="pill">${escapeHtml(k)}: ${v}</span>`)
+        .join(' ') || '<span class="mini">—</span>'}
+      </div>
+    `;
+
+    $('conflicts').innerHTML = `
+      <div style="margin-top:10px;"><b>Потенційні конфлікти (bbox overlap)</b></div>
+      <div class="mini">
+        ${topConf.length ? topConf.map(([idx,c])=>{
+          const s = sectors[idx];
+          const cls = c ? 'pill danger' : 'pill ok';
+          return `<div><span class="${cls}">№ ${escapeHtml(s.sectorNum || '-')} — ${c}</span> ${escapeHtml(s.address)}</div>`;
+        }).join('') : '—'}
+      </div>
+    `;
+  }
+
+  // ===== CRUD =====
+  async function addSector() {
+    const address = $('address').value.trim();
+    const azimuth = +$('azimuth').value;
+    const radius  = +$('radius').value;
+    const angle   = +$('angle').value;
+    const color   = $('color').value;
+    const lac = $('lac').value.trim();
+    const sid = $('sid').value.trim();
+    const sectorNum = $('sectorNum').value.trim();
+
+    if (!address || Number.isNaN(azimuth) || Number.isNaN(radius) || Number.isNaN(angle)) {
+      alert('Введіть коректні дані.');
+      return;
+    }
+    if (radius <= 0 || angle <= 0) {
+      alert('Радіус і кут мають бути > 0.');
+      return;
+    }
+
+    $('btnAdd').disabled = true;
+    try {
+      const {lat, lon, displayName, fromCache} = await geocodeAddress(address);
+      setGeoStatus(fromCache ? 'з кешу' : 'онлайн', fromCache ? 'ok' : 'warn');
+
+      map.setView([lat, lon], 15);
+      const points = createSectorPoints(lat, lon, radius, azimuth, angle);
+
+      const polygon = L.polygon(points, { color, fillColor: color, fillOpacity: 0.4, weight: 2 })
+        .addTo(map)
+        .bindPopup(
+          `<b>Сектор №${escapeHtml(sectorNum || '-')}</b><br>` +
+          `LAC: ${escapeHtml(lac || '-')}<br>` +
+          `SID: ${escapeHtml(sid || '-')}<br>` +
+          `Адреса: ${escapeHtml(address)}`
+        );
+
+      const marker = L.marker([lat, lon], { icon: towerIcon })
+        .addTo(map)
+        .bindPopup(`<b>БС</b><br>${escapeHtml(displayName || address)}`);
+
+      sectors.push({ address, lat, lon, radius, azimuth, angle, color, lac, sid, sectorNum, polygon, marker, _points: points });
+
+      saveToStorage();
+      renderList();
+
+      // якщо ти додаєш сектор із мобільного меню — закриваємо sheet
+      if (isMobileNow()) closeSheet();
+    } catch (e) {
+      setGeoStatus('помилка', 'err');
+      alert(String(e || 'Помилка геокодування (Nominatim).'));
+    } finally {
+      $('btnAdd').disabled = false;
+
+      // ✅ ГАРАНТІЯ: якщо десь вимкнули карту — повернути назад
+      enableMap();
+      updateUiPass();
+    }
+  }
+
+  function deleteSector(index) {
+    const s = sectors[index];
+    if (!s) return;
+    map.removeLayer(s.polygon);
+    map.removeLayer(s.marker);
+    sectors.splice(index, 1);
+    saveToStorage();
+    renderList();
+  }
+
+  function clearSectors() {
+    sectors.forEach(s => { map.removeLayer(s.polygon); map.removeLayer(s.marker); });
+    sectors.length = 0;
+    saveToStorage();
+    renderList();
+    $('checkResult').innerHTML = '';
+    if (checkMarker) { map.removeLayer(checkMarker); checkMarker = null; }
+    resetHighlights();
+    enableMap();
+    updateUiPass();
+  }
+
+  function openEdit(index) {
+    const s = sectors[index];
+    if (!s) return;
+    $('editAzimuth').value = s.azimuth;
+    $('editAngle').value  = s.angle;
+    $('editRadius').value = s.radius;
+    $('editColor').value  = s.color;
+    editIndex = index;
+    $('editModal').style.display = 'flex';
+  }
+
+  function applyEdit() {
+    const s = sectors[editIndex];
+    if (!s) return;
+
+    const azimuth = +$('editAzimuth').value;
+    const angle   = +$('editAngle').value;
+    const radius  = +$('editRadius').value;
+    const color   = $('editColor').value;
+
+    const points = createSectorPoints(s.lat, s.lon, radius, azimuth, angle);
+    s.azimuth = azimuth; s.angle = angle; s.radius = radius; s.color = color; s._points = points;
+    s.polygon.setLatLngs(points);
+    s.polygon.setStyle({ color, fillColor: color });
+
+    $('editModal').style.display = 'none';
+    saveToStorage();
+    renderList();
+
+    // ✅ після редагування карта теж має лишатися керованою
+    enableMap();
+    updateUiPass();
+  }
+
+  async function checkAddressInSectors() {
+    const query = $('checkAddress').value.trim();
+    if (!query) return alert("Введіть адресу для перевірки.");
+    if (!sectors.length) return alert("Немає жодного сектора. Спочатку додай сектори.");
+
+    $('btnCheckAddress').disabled = true;
+    $('checkResult').innerHTML = `<span class="pill warn">⏳ Шукаю адресу...</span>`;
+
+    try {
+      const {lat, lon, displayName, fromCache} = await geocodeAddress(query);
+      setGeoStatus(fromCache ? 'з кешу' : 'онлайн', fromCache ? 'ok' : 'warn');
+
+      if (checkMarker) map.removeLayer(checkMarker);
+      checkMarker = L.marker([lat, lon]).addTo(map)
+        .bindPopup(`<b>Перевірка</b><br>${escapeHtml(displayName || query)}`)
+        .openPopup();
+
+      map.setView([lat, lon], 16);
+      resetHighlights();
+
+      const hits = [];
+      sectors.forEach((s, idx) => {
+        const pts = s._points || createSectorPoints(s.lat, s.lon, s.radius, s.azimuth, s.angle);
+        if (pointInPolygon([lat, lon], pts)) hits.push({ idx, s, dist: haversineMeters(lat, lon, s.lat, s.lon) });
+      });
+
+      hits.sort((a,b)=>a.dist - b.dist);
+
+      if (!hits.length) {
+        $('checkResult').innerHTML = `<span class="pill danger">❌ Адреса не потрапляє в жоден сектор</span>`;
+        return;
+      }
+
+      highlightSector(hits[0].idx);
+      hits[0].s.polygon.openPopup();
+
+      $('checkResult').innerHTML = `
+        <div><span class="pill ok">✅ Знайдено секторів: ${hits.length}</span></div>
+        <div style="margin-top:8px;">
+          ${hits.map(h => `
+            <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #ddd;">
+              <span class="pill">№ ${escapeHtml(h.s.sectorNum || '-')}</span>
+              <span class="pill">LAC ${escapeHtml(h.s.lac || '-')}</span>
+              <span class="pill">SID ${escapeHtml(h.s.sid || '-')}</span>
+              <span class="pill">${Math.round(h.dist)} м</span>
+              <div class="mini">${escapeHtml(h.s.address)}</div>
+              <button type="button" style="margin-top:6px;" onclick="zoomToSector(${h.idx})">Показати сектор</button>
+            </div>
+          `).join('')}
+        </div>
+      `;
+
+      if (isMobileNow()) closeSheet();
+    } catch (e) {
+      $('checkResult').innerHTML = `<span class="pill danger">❌ Помилка: ${escapeHtml(String(e))}</span>`;
+    } finally {
+      $('btnCheckAddress').disabled = false;
+      enableMap();
+      updateUiPass();
+    }
+  }
+
+  window.zoomToSector = function(index) {
+    const s = sectors[index];
+    if (!s) return;
+    highlightSector(index);
+    map.setView([s.lat, s.lon], 16);
+    s.polygon.openPopup();
+
+    // ✅ після зуму карта має лишатися рухомою
+    enableMap();
+    updateUiPass();
+  };
+
+  // ===== EXPORT =====
+  function downloadBlob(content, filename, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function exportCSV() {
+    const header = "address,azimuth,radius,angle,color,lac,sid,sector,lat,lon\n";
+    const rows = sectors.map(s =>
+      [s.address, s.azimuth, s.radius, s.angle, s.color, s.lac, s.sid, s.sectorNum, s.lat, s.lon]
+        .map(x => String(x ?? '').replaceAll('"','""'))
+        .map(x => `"${x}"`)
+        .join(',')
+    );
+    downloadBlob(header + rows.join("\n"), "sectors.csv", "text/csv;charset=utf-8;");
+  }
+
+  function exportGeoJSON() {
+    const features = sectors.map((s) => {
+      const pts = s._points || createSectorPoints(s.lat, s.lon, s.radius, s.azimuth, s.angle);
+      const coords = pts.map(([lat, lon]) => [lon, lat]);
+      return {
+        type: "Feature",
+        properties: { address:s.address, sectorNum:s.sectorNum, lac:s.lac, sid:s.sid, azimuth:s.azimuth, radius:s.radius, angle:s.angle, color:s.color },
+        geometry: { type: "Polygon", coordinates: [coords] }
+      };
+    });
+    downloadBlob(JSON.stringify({ type:"FeatureCollection", features }, null, 2), "sectors.geojson", "application/geo+json;charset=utf-8;");
+  }
+
+  // ===== STORAGE =====
+  function saveToStorage() {
+    const data = sectors.map(s => ({
+      address: s.address, lat: s.lat, lon: s.lon,
+      azimuth: s.azimuth, radius: s.radius, angle: s.angle, color: s.color,
+      lac: s.lac, sid: s.sid, sectorNum: s.sectorNum
+    }));
+    localStorage.setItem("sectors", JSON.stringify(data));
+  }
+
+  function loadFromStorage() {
+    const data = JSON.parse(localStorage.getItem("sectors") || "[]");
+    sectors.forEach(s => { map.removeLayer(s.polygon); map.removeLayer(s.marker); });
+    sectors.length = 0;
+
+    data.forEach(s => {
+      const points = createSectorPoints(s.lat, s.lon, s.radius, s.azimuth, s.angle);
+
+      const polygon = L.polygon(points, {
+        color: s.color, fillColor: s.color, fillOpacity: 0.4, weight: 2
+      }).addTo(map).bindPopup(
+        `<b>Сектор №${escapeHtml(s.sectorNum || '-')}</b><br>` +
+        `LAC: ${escapeHtml(s.lac || '-')}<br>` +
+        `SID: ${escapeHtml(s.sid || '-')}<br>` +
+        `Адреса: ${escapeHtml(s.address)}`
+      );
+
+      const marker = L.marker([s.lat, s.lon], { icon: towerIcon })
+        .addTo(map).bindPopup(`<b>БС</b><br>${escapeHtml(s.address)}`);
+
+      sectors.push({ ...s, polygon, marker, _points: points });
+    });
+
+    renderList();
+    enableMap();
+    updateUiPass();
+  }
+
+  // ===== BUTTON BINDS =====
+  bindTap($('btnAdd'), addSector);
+  bindTap($('btnClear'), clearSectors);
+  bindTap($('btnExportCSV'), exportCSV);
+  bindTap($('btnExportGeoJSON'), exportGeoJSON);
+  bindTap($('btnLoad'), loadFromStorage);
+  bindTap($('btnApplyEdit'), applyEdit);
+  bindTap($('btnRecalc'), renderList);
+  bindTap($('btnCheckAddress'), checkAddressInSectors);
+
+  $('filter').addEventListener('input', debounce(renderList, 200));
+
+  // Close modal on outside tap/click
+  document.addEventListener('pointerup', (e) => {
+    if (e.target && e.target.id === "editModal") $('editModal').style.display = "none";
+  }, { passive: true });
+
+  // ===== INIT =====
+  mountPanels();
+  window.addEventListener('resize', debounce(mountPanels, 200));
+  loadFromStorage();
+  setGeoStatus('готово','ok');
+</script>
+
+</body>
+</html>
